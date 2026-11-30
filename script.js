@@ -1050,7 +1050,6 @@ async function fetchWalkingRouteData(
 
 // ==============================
 // 14. 残りの施設の徒歩ルートを取得
-// 1件ずつ間隔を空けて取得する
 // ==============================
 
 async function getRoutesForFacilities(
@@ -1104,6 +1103,8 @@ async function getRoutesForFacilities(
                 error
             );
         }
+    }
+
     // 徒歩距離が短い順に並べる
     results.sort(
         (a, b) => a.route.distance - b.route.distance
@@ -1111,8 +1112,6 @@ async function getRoutesForFacilities(
 
     return results;
 }
-
-
 // ==============================
 // 15. 取得した徒歩ルートを地図と画面に反映
 // ==============================

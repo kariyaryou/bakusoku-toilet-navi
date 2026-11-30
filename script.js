@@ -150,10 +150,6 @@ const ROUTE_UPDATE_DISTANCE = 25;
 // 徒歩速度（メートル/分）
 const WALKING_SPEED = 80;
 
-// 残りの施設を検索するときの待ち時間
-const ROUTE_SEARCH_INTERVAL = 2500;
-
-
 // ==============================
 // 3. HTML要素を取得
 // ==============================
@@ -1108,20 +1104,6 @@ async function getRoutesForFacilities(
                 error
             );
         }
-
-        // 次の施設を検索する前に少し待つ
-        if (i < facilities.length - 1) {
-
-            console.log(
-                `${ROUTE_SEARCH_INTERVAL / 1000}秒待って次の施設を検索します`
-            );
-
-            await new Promise(resolve =>
-                setTimeout(resolve, ROUTE_SEARCH_INTERVAL)
-            );
-        }
-    }
-
     // 徒歩距離が短い順に並べる
     results.sort(
         (a, b) => a.route.distance - b.route.distance

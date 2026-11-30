@@ -1,3 +1,4 @@
+
 // ==============================
 // Firebaseを読み込む
 // ==============================
@@ -42,15 +43,12 @@ console.log("Firebaseに接続しました！");
 
 async function loadAverageRating() {
     try {
-        // 現在表示している施設のIDを取得
         const facilityId = getFacilityId(nearestFacility);
 
-        // まだ施設が選択されていない場合
         if (!facilityId) {
             return;
         }
 
-        // Firestoreからすべての評価を取得
         const querySnapshot = await getDocs(
             collection(db, "ratings")
         );
@@ -58,11 +56,9 @@ async function loadAverageRating() {
         let total = 0;
         let count = 0;
 
-        // 保存されている評価を1つずつ確認
         querySnapshot.forEach((doc) => {
             const data = doc.data();
 
-            // 今表示している施設と同じIDの評価だけ集計
             if (
                 data.facilityId === facilityId &&
                 typeof data.value === "number"
@@ -72,7 +68,6 @@ async function loadAverageRating() {
             }
         });
 
-        // HTMLの清潔度欄を取得
         const averageRatingElement =
             document.getElementById("average-rating");
 
@@ -80,14 +75,12 @@ async function loadAverageRating() {
             return;
         }
 
-        // 評価がある場合は平均を表示
         if (count > 0) {
             const average = total / count;
 
             averageRatingElement.textContent =
                 `★ ${average.toFixed(1)} / 5`;
         } else {
-            // まだ評価がない場合
             averageRatingElement.textContent =
                 "まだ評価がありません";
         }
@@ -97,11 +90,13 @@ async function loadAverageRating() {
     }
 }
 
+
 /* ==========================================================
    🚻 爆速トイレナビ
    IBS緊急回避システム
    GPS・周辺施設検索・徒歩ルート案内
    ========================================================== */
+
 
 // ==============================
 // 1. 地図設定
@@ -119,6 +114,7 @@ L.tileLayer(
     }
 ).addTo(map);
 
+
 // ==============================
 // 2. 状態を保存する変数
 // ==============================
@@ -129,14 +125,18 @@ let routeLine = null;
 
 let nearestFacility = null;
 
-// まだ案内していない施設の一覧
-let remainingFacilities = [];
+// 徒歩ルートを取得した施設の一覧
+let routeResults = [];
+
+// 現在案内している施設の番号
+let currentRouteIndex = -1;
 
 // 次の施設を選んでいる間の二重操作を防ぐ
 let isSwitchingFacility = false;
 
-// 「次の場所へ案内する」ボタン
+// 次へ・戻るボタン
 let nextFacilityButton = null;
+let previousFacilityButton = null;
 
 let hasSearched = false;
 let hasMovedToDestination = false;
@@ -155,6 +155,13 @@ const ROUTE_UPDATE_DISTANCE = 25;
 
 // 徒歩速度（メートル/分）
 const WALKING_SPEED = 80;
+
+// 徒歩ルートAPIへのリクエスト間隔
+const ROUTE_REQUEST_INTERVAL = 2000;
+
+// 検索する施設の最大数
+const MAX_FACILITIES = 5;
+
 
 // ==============================
 // 3. HTML要素を取得
@@ -178,8 +185,8 @@ const targetPlace =
 const stars =
     document.querySelectorAll(".star-input");
 
+
 // 案内文を表示する要素
-// HTMLに専用要素がなくても自動で作成する
 let guidanceElement =
     document.getElementById("route-guidance");
 
@@ -214,34 +221,79 @@ if (!guidanceElement) {
     }
 }
 
-// 「次の場所へ案内する」ボタンを地図上に作成
+
+// ==============================
+// 次へ・戻るボタンを作成
+// ==============================
+
 const mapContainerForButton = document.getElementById("map");
 
 if (mapContainerForButton) {
-    nextFacilityButton = document.createElement("button");
-    nextFacilityButton.type = "button";
-    nextFacilityButton.textContent = "次の場所へ案内する";
-    nextFacilityButton.style.cssText = `
+
+    // 前の施設へ戻るボタン
+    previousFacilityButton = document.createElement("button");
+
+    previousFacilityButton.type = "button";
+    previousFacilityButton.textContent = "前の施設へ戻る";
+
+    previousFacilityButton.style.cssText = `
         position: absolute;
         z-index: 1000;
-        left: 50%;
+        left: 12px;
         bottom: 18px;
-        transform: translateX(-50%);
-        padding: 13px 22px;
+        padding: 13px 14px;
         border: none;
         border-radius: 999px;
-        background: #183b4e;
+        background: #607d8b;
         color: #ffffff;
-        font-size: 15px;
+        font-size: 13px;
         font-weight: bold;
         box-shadow: 0 3px 12px rgba(0,0,0,0.22);
         cursor: pointer;
         white-space: nowrap;
         display: none;
     `;
-    nextFacilityButton.addEventListener("click", goToNextFacility);
+
+    previousFacilityButton.addEventListener(
+        "click",
+        goToPreviousFacility
+    );
+
+    mapContainerForButton.appendChild(previousFacilityButton);
+
+
+    // 次の施設へ進むボタン
+    nextFacilityButton = document.createElement("button");
+
+    nextFacilityButton.type = "button";
+    nextFacilityButton.textContent = "次の施設へ";
+
+    nextFacilityButton.style.cssText = `
+        position: absolute;
+        z-index: 1000;
+        right: 12px;
+        bottom: 18px;
+        padding: 13px 14px;
+        border: none;
+        border-radius: 999px;
+        background: #183b4e;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: bold;
+        box-shadow: 0 3px 12px rgba(0,0,0,0.22);
+        cursor: pointer;
+        white-space: nowrap;
+        display: none;
+    `;
+
+    nextFacilityButton.addEventListener(
+        "click",
+        goToNextFacility
+    );
+
     mapContainerForButton.appendChild(nextFacilityButton);
 }
+
 
 // ==============================
 // 4. 表示を安全に更新する関数
@@ -260,6 +312,7 @@ function setGuidance(message) {
     }
 }
 
+
 // ==============================
 // 5. GPSを開始
 // ==============================
@@ -277,6 +330,7 @@ if ("geolocation" in navigator) {
 } else {
     setStatus("❌ この端末はGPSに対応していません", "#ef4444");
 }
+
 
 // ==============================
 // 6. GPS取得成功
@@ -319,21 +373,24 @@ async function successGPS(position) {
     // 目的地が決まっている場合は案内を更新
     updateNavigation(userLat, userLng);
 
-    // 次の施設を選んでいる間はルート取得を重ねない
+    // 施設を切り替えている間はルート取得を重ねない
     if (!isSwitchingFacility) {
         requestRouteIfNeeded(userLat, userLng);
     }
 }
+
 
 // ==============================
 // 7. 周辺施設を検索
 // ==============================
 
 async function searchNearbyToilets(userLat, userLng) {
+
     setStatus("🔎 周辺施設を検索中...", "#f59e0b");
     setGuidance("近くの施設を探しています...");
 
     try {
+
         const url =
             `/api/toilets?lat=${encodeURIComponent(userLat)}` +
             `&lng=${encodeURIComponent(userLng)}`;
@@ -357,60 +414,112 @@ async function searchNearbyToilets(userLat, userLng) {
         }
 
         // 有効な座標を持つ施設だけを候補にする
-        const validFacilities = data.facilities.filter((facility) => {
-            return (
-                Number.isFinite(Number(facility.lat)) &&
-                Number.isFinite(Number(facility.lng)) &&
-                Number(facility.lat) >= -90 &&
-                Number(facility.lat) <= 90 &&
-                Number(facility.lng) >= -180 &&
-                Number(facility.lng) <= 180
-            );
-        });
+        const validFacilities = data.facilities
+            .filter((facility) => {
+                return (
+                    Number.isFinite(Number(facility.lat)) &&
+                    Number.isFinite(Number(facility.lng)) &&
+                    Number(facility.lat) >= -90 &&
+                    Number(facility.lat) <= 90 &&
+                    Number(facility.lng) >= -180 &&
+                    Number(facility.lng) <= 180
+                );
+            })
+            .map(facility => ({
+                ...facility,
+                lat: Number(facility.lat),
+                lng: Number(facility.lng)
+            }));
 
         if (validFacilities.length === 0) {
             setStatus("⚠️ 有効な施設情報がありません", "#f59e0b");
+            setGuidance("有効な施設情報が見つかりませんでした。");
+            hasSearched = false;
             return;
         }
 
-        // 施設ごとの実際の徒歩ルートを取得して距離を比較
-        setStatus("🚶 徒歩ルートを比較中...", "#f59e0b");
-        setGuidance("候補施設までの徒歩ルートを調べています...");
+        // 現在地から直線距離が近い順に並べる
+        validFacilities.sort((a, b) => {
 
-        const routeResults = await getRoutesForFacilities(
-            userLat,
-            userLng,
-            validFacilities
+            const distanceA = calculateDistance(
+                userLat,
+                userLng,
+                a.lat,
+                a.lng
+            );
+
+            const distanceB = calculateDistance(
+                userLat,
+                userLng,
+                b.lat,
+                b.lng
+            );
+
+            return distanceA - distanceB;
+        });
+
+        // 近い施設を最大5件に絞る
+        const nearbyFacilities =
+            validFacilities.slice(0, MAX_FACILITIES);
+
+        console.log("徒歩ルートを調べる施設:", nearbyFacilities);
+
+        // 徒歩ルートを順番に取得
+        setStatus("🚶 徒歩ルートを比較中...", "#f59e0b");
+
+        setGuidance(
+            `近くの施設 ${nearbyFacilities.length} 件の徒歩ルートを順番に調べています...`
         );
 
-        if (routeResults.length === 0) {
+        const results = await getRoutesForFacilities(
+            userLat,
+            userLng,
+            nearbyFacilities
+        );
+
+        if (results.length === 0) {
             setStatus("⚠️ 徒歩ルートを取得できません", "#f59e0b");
-            setGuidance("候補施設までの徒歩ルートを取得できませんでした。少し時間をおいて再度お試しください。");
+
+            setGuidance(
+                "徒歩ルートを取得できませんでした。少し時間をおいて再度お試しください。"
+            );
+
             hasSearched = false;
             return;
         }
 
         // 徒歩距離が短い順に並べる
-        routeResults.sort((a, b) => a.route.distance - b.route.distance);
+        results.sort((a, b) => a.route.distance - b.route.distance);
 
-        const firstResult = routeResults.shift();
-        nearestFacility = firstResult.facility;
-        remainingFacilities = routeResults.map(item => item.facility);
+        // 取得したルートを保存
+        routeResults = results;
 
-        console.log("徒歩距離で選択した施設:", nearestFacility);
-        console.log("残りの候補施設:", remainingFacilities);
+        // 最初の施設を案内
+        currentRouteIndex = 0;
 
-        updateNextFacilityButton();
+        nearestFacility = routeResults[0].facility;
+
+        console.log("案内する施設:", nearestFacility);
+        console.log("取得済みルート一覧:", routeResults);
+
+        updateFacilityButtons();
+
         loadAverageRating();
 
         showNearestFacility(
             userLat,
             userLng,
             nearestFacility,
-            firstResult.route
+            routeResults[0].route
+        );
+
+        setStatus(
+            `🟢 ${nearestFacility.name || "施設"}を案内中`,
+            "#2563eb"
         );
 
     } catch (error) {
+
         console.error("周辺施設検索エラー:", error);
 
         setStatus(
@@ -422,16 +531,17 @@ async function searchNearbyToilets(userLat, userLng) {
             "施設を検索できませんでした。通信状況を確認してください。"
         );
 
-        // 失敗時は次のGPS更新で再検索できるようにする
         hasSearched = false;
     }
 }
+
 
 // ==============================
 // 8. 目的地を地図に表示
 // ==============================
 
 function showNearestFacility(userLat, userLng, facility, routeData = null) {
+
     if (toiletMarker) {
         map.removeLayer(toiletMarker);
     }
@@ -466,7 +576,7 @@ function showNearestFacility(userLat, userLng, facility, routeData = null) {
 
     updateNavigation(userLat, userLng);
 
-    // 比較時に取得済みのルートがあれば再利用する
+    // 保存済みの徒歩ルートがあれば再利用
     if (routeData) {
         displayWalkingRoute(routeData);
     } else {
@@ -474,118 +584,186 @@ function showNearestFacility(userLat, userLng, facility, routeData = null) {
     }
 }
 
+
 // ==============================
-// 9. 次の施設へ切り替える
+// 9. 次へ・前へ施設を切り替える
 // ==============================
 
+// 次の施設へ進む
 async function goToNextFacility() {
-    if (isSwitchingFacility || !nearestFacility) {
+
+    if (isSwitchingFacility) {
         return;
     }
 
-    if (remainingFacilities.length === 0) {
+    const nextIndex = currentRouteIndex + 1;
+
+    if (nextIndex >= routeResults.length) {
         finishFacilityGuidance();
         return;
     }
 
+    await changeFacility(nextIndex);
+}
+
+
+// 前の施設へ戻る
+async function goToPreviousFacility() {
+
+    if (isSwitchingFacility) {
+        return;
+    }
+
+    const previousIndex = currentRouteIndex - 1;
+
+    if (previousIndex < 0) {
+        return;
+    }
+
+    await changeFacility(previousIndex);
+}
+
+
+// 指定した施設に切り替える共通処理
+async function changeFacility(index) {
+
+    if (
+        index < 0 ||
+        index >= routeResults.length ||
+        isSwitchingFacility
+    ) {
+        return;
+    }
+
     if (!latestPosition) {
-        setGuidance("現在地を取得できていません。GPSを確認してください。");
+        setGuidance(
+            "現在地を取得できていません。GPSを確認してください。"
+        );
         return;
     }
 
     isSwitchingFacility = true;
-    updateNextFacilityButton();
-    setStatus("🚶 次の施設を探しています...", "#f59e0b");
-    setGuidance("残りの施設までの徒歩ルートを再計算しています...");
 
-    // 今案内している施設は候補から完全に除外
-    const currentId = getFacilityId(nearestFacility);
-    remainingFacilities = remainingFacilities.filter(
-        facility => getFacilityId(facility) !== currentId
-    );
+    updateFacilityButtons();
 
     try {
-        const routeResults = await getRoutesForFacilities(
-            latestPosition.lat,
-            latestPosition.lng,
-            remainingFacilities
-        );
 
-        if (routeResults.length === 0) {
-            remainingFacilities = [];
-            finishFacilityGuidance("残りの施設への徒歩ルートを取得できませんでした。");
-            return;
-        }
+        // 保存してある施設と徒歩ルートを取得
+        const selectedResult = routeResults[index];
 
-        routeResults.sort((a, b) => a.route.distance - b.route.distance);
-        const nextResult = routeResults.shift();
+        currentRouteIndex = index;
+        nearestFacility = selectedResult.facility;
 
-        nearestFacility = nextResult.facility;
-        remainingFacilities = routeResults.map(item => item.facility);
-
-        // 古いルート線を消してから新しい施設を表示
+        // 古いルート線を削除
         if (routeLine) {
             map.removeLayer(routeLine);
             routeLine = null;
         }
 
+        // ルート更新用の情報をリセット
         lastRouteStart = null;
         lastRouteRequestTime = Date.now();
 
-        console.log("次に案内する施設:", nearestFacility);
+        console.log("切り替え先の施設:", nearestFacility);
 
+        // 評価を更新
         loadAverageRating();
-        updateNextFacilityButton();
 
+        // 保存済みルートを使って施設を表示
         showNearestFacility(
             latestPosition.lat,
             latestPosition.lng,
             nearestFacility,
-            nextResult.route
+            selectedResult.route
         );
 
-        setStatus(`🟢 ${nearestFacility.name || "施設"}を案内中`, "#2563eb");
+        setStatus(
+            `🟢 ${nearestFacility.name || "施設"}を案内中`,
+            "#2563eb"
+        );
+
+        setGuidance(
+            `${index + 1}番目の施設を案内しています。青い線に沿って進んでください。`
+        );
 
     } catch (error) {
-        console.error("次の施設への切り替えに失敗:", error);
-        setStatus("❌ 次の施設を選べませんでした", "#ef4444");
-        setGuidance("次の施設を選べませんでした。通信状況を確認してください。");
+
+        console.error("施設の切り替えに失敗:", error);
+
+        setStatus(
+            "❌ 施設を切り替えられませんでした",
+            "#ef4444"
+        );
+
     } finally {
+
         isSwitchingFacility = false;
-        updateNextFacilityButton();
+
+        updateFacilityButtons();
     }
 }
 
-// ボタンの表示・有効状態を更新
-function updateNextFacilityButton() {
-    if (!nextFacilityButton) return;
 
-    if (remainingFacilities.length > 0 || isSwitchingFacility) {
-        nextFacilityButton.style.display = "block";
-    } else {
-        nextFacilityButton.style.display = "none";
+// ボタンの表示を更新
+function updateFacilityButtons() {
+
+    if (!nextFacilityButton || !previousFacilityButton) {
+        return;
     }
 
-    nextFacilityButton.disabled = isSwitchingFacility || remainingFacilities.length === 0;
-    nextFacilityButton.textContent = isSwitchingFacility
-        ? "次の施設を検索中..."
-        : "次の場所へ案内する";
-    nextFacilityButton.style.opacity = nextFacilityButton.disabled ? "0.65" : "1";
+    const hasPrevious = currentRouteIndex > 0;
+
+    const hasNext =
+        currentRouteIndex >= 0 &&
+        currentRouteIndex < routeResults.length - 1;
+
+    // 前の施設ボタン
+    previousFacilityButton.style.display =
+        hasPrevious ? "block" : "none";
+
+    previousFacilityButton.disabled =
+        isSwitchingFacility || !hasPrevious;
+
+    previousFacilityButton.style.opacity =
+        previousFacilityButton.disabled ? "0.5" : "1";
+
+    previousFacilityButton.textContent =
+        isSwitchingFacility ? "切り替え中..." : "前の施設へ戻る";
+
+    // 次の施設ボタン
+    nextFacilityButton.style.display =
+        hasNext ? "block" : "none";
+
+    nextFacilityButton.disabled =
+        isSwitchingFacility || !hasNext;
+
+    nextFacilityButton.style.opacity =
+        nextFacilityButton.disabled ? "0.5" : "1";
+
+    nextFacilityButton.textContent =
+        isSwitchingFacility ? "切り替え中..." : "次の施設へ";
 }
+
 
 // すべての候補を案内し終えたとき
-function finishFacilityGuidance(message = "周辺の候補施設をすべて案内しました。") {
-    remainingFacilities = [];
-    updateNextFacilityButton();
+function finishFacilityGuidance() {
+
     setStatus("案内終了", "#16a34a");
-    setGuidance(message);
+
+    setGuidance(
+        "周辺の候補施設をすべて案内しました。前の施設に戻ることもできます。"
+    );
+
+    updateFacilityButtons();
 }
+
 
 // ==============================
 // 10. 徒歩ルート取得の必要性を確認
 // ==============================
 
 function requestRouteIfNeeded(userLat, userLng, force = false) {
+
     if (!nearestFacility || routeRequestInProgress) {
         return;
     }
@@ -597,6 +775,7 @@ function requestRouteIfNeeded(userLat, userLng, force = false) {
     }
 
     if (!force && lastRouteStart) {
+
         const movedDistance = calculateDistance(
             lastRouteStart.lat,
             lastRouteStart.lng,
@@ -612,30 +791,14 @@ function requestRouteIfNeeded(userLat, userLng, force = false) {
     getWalkingRoute(userLat, userLng);
 }
 
+
 // ==============================
-// 10. 徒歩ルートを取得
+// 11. 徒歩ルートを取得
 // ==============================
-//
-// ここでは /api/route が次の形式を返す想定：
-//
-// {
-//   "success": true,
-//   "distance": 850,
-//   "duration": 720,
-//   "coordinates": [[緯度, 経度], ...],
-//   "instructions": [
-//     { "text": "右に曲がる", "distance": 100 }
-//   ]
-// }
-//
-// api/route.js は次の段階で作成する。
-// APIが未作成、または失敗した場合は、
-// 従来の直線距離・方向表示に切り替える。
 
 // 指定した施設までの徒歩ルートを取得する共通関数
-// 地図や画面表示は変更せず、ルート情報だけを返す
-
 async function fetchWalkingRouteData(userLat, userLng, facility) {
+
     const params = new URLSearchParams({
         startLat: String(userLat),
         startLng: String(userLng),
@@ -643,25 +806,26 @@ async function fetchWalkingRouteData(userLat, userLng, facility) {
         endLng: String(facility.lng)
     });
 
-    const response = await fetch(`/api/route?${params.toString()}`);
+    const response = await fetch(
+        `/api/route?${params.toString()}`
+    );
 
-    // APIから返された内容を文字列で取得
     const responseText = await response.text();
 
     let data;
 
-    // JSONに変換
     try {
         data = JSON.parse(responseText);
     } catch (error) {
         console.error("APIから返された内容:", responseText);
+
         throw new Error(
             `APIがJSON以外を返しました。ステータス: ${response.status}`
         );
     }
 
-    // API側のエラー内容を表示
     if (!response.ok || !data.success) {
+
         console.error("徒歩ルートAPIの詳細:", data);
 
         throw new Error(
@@ -687,7 +851,10 @@ async function fetchWalkingRouteData(userLat, userLng, facility) {
             Math.abs(Number(point[0])) <= 90 &&
             Math.abs(Number(point[1])) <= 180
         ))
-        .map(point => [Number(point[0]), Number(point[1])]);
+        .map(point => [
+            Number(point[0]),
+            Number(point[1])
+        ]);
 
     if (coordinates.length < 2) {
         throw new Error("表示できるルート座標がありません");
@@ -702,47 +869,62 @@ async function fetchWalkingRouteData(userLat, userLng, facility) {
 }
 
 
-// 複数施設の徒歩ルートを取得（同時に3件ずつ処理）
+// 複数施設の徒歩ルートを順番に取得
 async function getRoutesForFacilities(userLat, userLng, facilities) {
+
     const results = [];
-    let nextIndex = 0;
 
-    async function worker() {
-        while (nextIndex < facilities.length) {
-            const index = nextIndex++;
-            const facility = {
-                ...facilities[index],
-                lat: Number(facilities[index].lat),
-                lng: Number(facilities[index].lng)
-            };
+    for (let i = 0; i < facilities.length; i++) {
 
-            try {
-                const route = await fetchWalkingRouteData(
-                    userLat,
-                    userLng,
-                    facility
-                );
-                results.push({ facility, route });
-            } catch (error) {
-                console.warn(
-                    "この施設の徒歩ルートを取得できませんでした:",
-                    facility.name,
-                    error
-                );
-            }
+        const facility = {
+            ...facilities[i],
+            lat: Number(facilities[i].lat),
+            lng: Number(facilities[i].lng)
+        };
+
+        try {
+
+            console.log(
+                `徒歩ルート取得中: ${i + 1}/${facilities.length}`,
+                facility.name
+            );
+
+            const route = await fetchWalkingRouteData(
+                userLat,
+                userLng,
+                facility
+            );
+
+            results.push({
+                facility: facility,
+                route: route
+            });
+
+        } catch (error) {
+
+            console.warn(
+                "この施設の徒歩ルートを取得できませんでした:",
+                facility.name,
+                error
+            );
+        }
+
+        // 次のリクエストまで2秒待つ
+        if (i < facilities.length - 1) {
+
+            await new Promise(resolve => {
+                setTimeout(resolve, ROUTE_REQUEST_INTERVAL);
+            });
         }
     }
-
-    const workerCount = Math.min(3, facilities.length);
-    await Promise.all(
-        Array.from({ length: workerCount }, () => worker())
-    );
 
     return results;
 }
 
+
 // 取得した徒歩ルートを地図と画面に反映
 function displayWalkingRoute(data) {
+
     if (routeLine) {
         map.removeLayer(routeLine);
     }
@@ -761,7 +943,11 @@ function displayWalkingRoute(data) {
     }
 
     if (arrivalElement) {
-        const minutes = Math.max(1, Math.ceil(data.duration / 60));
+        const minutes = Math.max(
+            1,
+            Math.ceil(data.duration / 60)
+        );
+
         arrivalElement.textContent = `徒歩 約${minutes}分`;
     }
 
@@ -770,51 +956,83 @@ function displayWalkingRoute(data) {
         : [];
 
     if (instructions.length > 0) {
+
         const firstInstruction = instructions[0];
-        const instructionText = firstInstruction.text ||
+
+        const instructionText =
+            firstInstruction.text ||
             firstInstruction.instruction ||
             "ルートに沿って進んでください";
+
         const stepDistance = Number(firstInstruction.distance);
+
         const distanceText = Number.isFinite(stepDistance)
             ? `（約${Math.round(stepDistance)}m）`
             : "";
+
         setGuidance(`${instructionText}${distanceText}`);
+
     } else {
+
         setGuidance("青い線に沿って進んでください");
     }
 
     console.log("徒歩ルート取得成功:", data);
 }
 
+
 // 現在案内中の施設のルートを更新
 async function getWalkingRoute(userLat, userLng) {
-    if (!nearestFacility) return;
+
+    if (!nearestFacility) {
+        return;
+    }
 
     routeRequestInProgress = true;
+
     lastRouteRequestTime = Date.now();
-    lastRouteStart = { lat: userLat, lng: userLng };
+
+    lastRouteStart = {
+        lat: userLat,
+        lng: userLng
+    };
 
     try {
+
         const data = await fetchWalkingRouteData(
             userLat,
             userLng,
             nearestFacility
         );
+
         displayWalkingRoute(data);
+
     } catch (error) {
-        console.warn("徒歩ルートを取得できません。直線案内に切り替えます。", error);
+
+        console.warn(
+            "徒歩ルートを取得できません。直線案内に切り替えます。",
+            error
+        );
+
         updateNavigation(userLat, userLng);
-        setGuidance("徒歩ルートを取得できません。矢印と距離を参考にしてください。");
+
+        setGuidance(
+            "徒歩ルートを取得できません。矢印と距離を参考にしてください。"
+        );
+
     } finally {
+
         routeRequestInProgress = false;
     }
 }
 
+
 // ==============================
-// 11. ナビゲーション表示を更新
+// 12. ナビゲーション表示を更新
 // ==============================
 
 function updateNavigation(userLat, userLng) {
+
     if (!nearestFacility) {
         return;
     }
@@ -829,7 +1047,6 @@ function updateNavigation(userLat, userLng) {
     nearestFacility.distance = distance;
 
     // 直線距離を表示
-    // 徒歩ルート取得成功時はルート距離に置き換わる
     if (distanceElement) {
         distanceElement.innerHTML =
             ` ${Math.round(distance)} <span>m</span>`;
@@ -851,13 +1068,17 @@ function updateNavigation(userLat, userLng) {
 
     // 到着状態
     if (distance < 10) {
+
         setStatus("🎉 目的地に到着しました", "#16a34a");
+
         setGuidance("目的地に到着した可能性があります。");
 
     } else if (distance < 50) {
+
         setStatus("🚻 まもなく到着します", "#22c55e");
 
     } else {
+
         setStatus(
             `🟢 ${nearestFacility.name || "施設"}を案内中`,
             "#2563eb"
@@ -875,11 +1096,13 @@ function updateNavigation(userLat, userLng) {
     setArrowByBearing(bearing);
 }
 
+
 // ==============================
-// 12. 2地点間の距離（メートル）
+// 13. 2地点間の距離（メートル）
 // ==============================
 
 function calculateDistance(lat1, lng1, lat2, lng2) {
+
     const R = 6371000;
 
     const toRadians = (degrees) => degrees * Math.PI / 180;
@@ -899,11 +1122,13 @@ function calculateDistance(lat1, lng1, lat2, lng2) {
     );
 }
 
+
 // ==============================
-// 13. 目的地の方角を計算
+// 14. 目的地の方角を計算
 // ==============================
 
 function calculateBearing(lat1, lng1, lat2, lng2) {
+
     const toRadians = (degrees) => degrees * Math.PI / 180;
 
     const lat1Rad = toRadians(lat1);
@@ -921,11 +1146,13 @@ function calculateBearing(lat1, lng1, lat2, lng2) {
     ) % 360;
 }
 
+
 // ==============================
-// 14. 方向矢印を変更
+// 15. 方向矢印を変更
 // ==============================
 
 function setArrowByBearing(bearing) {
+
     if (!arrowElement) {
         return;
     }
@@ -949,11 +1176,13 @@ function setArrowByBearing(bearing) {
     }
 }
 
+
 // ==============================
-// 15. GPSエラー処理
+// 16. GPSエラー処理
 // ==============================
 
 function errorGPS(error) {
+
     console.error("GPSエラー:", error);
 
     let message = "⚠️ GPSを取得できません";
@@ -973,16 +1202,20 @@ function errorGPS(error) {
     }
 }
 
+
 // ==============================
-// 16. 星評価機能
+// 17. 星評価機能
 // ==============================
 
 stars.forEach((star) => {
+
     star.addEventListener("click", async () => {
+
         const value = Number(star.dataset.value);
 
         // 星の見た目を変更
         stars.forEach((item) => {
+
             const starValue = Number(item.dataset.value);
 
             if (starValue <= value) {
@@ -995,10 +1228,10 @@ stars.forEach((star) => {
         });
 
         try {
+
             // 現在表示している施設のIDを取得
             const facilityId = getFacilityId(nearestFacility);
 
-            // 施設が選択されていない場合は保存しない
             if (!facilityId) {
                 alert("評価する施設が選択されていません。");
                 return;
@@ -1014,17 +1247,21 @@ stars.forEach((star) => {
             alert(`星${value}個の評価を保存しました！`);
 
         } catch (error) {
+
             console.error("評価の保存に失敗しました:", error);
+
             alert("評価の保存に失敗しました。");
         }
     });
 });
 
+
 // ==============================
-// 17. 施設ごとのIDを作成
+// 18. 施設ごとのIDを作成
 // ==============================
 
 function getFacilityId(facility) {
+
     if (!facility) {
         return null;
     }
@@ -1038,12 +1275,15 @@ function getFacilityId(facility) {
     return `${facility.name}_${facility.lat}_${facility.lng}`;
 }
 
+
 // ==============================
-// 18. 施設名をHTMLとして扱わないための処理
+// 19. 施設名をHTMLとして扱わないための処理
 // ==============================
 
 function escapeHTML(value) {
+
     return String(value).replace(/[&<>"']/g, (character) => {
+
         const replacements = {
             "&": "&amp;",
             "<": "&lt;",
@@ -1056,5 +1296,9 @@ function escapeHTML(value) {
     });
 }
 
+
+// ==============================
 // ページを開いたら平均を読み込む
+// ==============================
+
 loadAverageRating();

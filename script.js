@@ -119,9 +119,6 @@ let currentRouteIndex = -1;
 
 let isSwitchingFacility = false;
 
-// 残りの施設を検索しているか
-let isSearchingMoreFacilities = false;
-
 let nextFacilityButton = null;
 let previousFacilityButton = null;
 
@@ -142,15 +139,6 @@ const ROUTE_UPDATE_DISTANCE = 25;
 
 // 徒歩速度（メートル/分）
 const WALKING_SPEED = 80;
-
-// 徒歩ルートAPIへのリクエスト間隔
-const ROUTE_REQUEST_INTERVAL = 2000;
-
-// 検索する施設の最大数
-const MAX_FACILITIES = 5;
-
-// 最初に徒歩ルートを比較する施設数
-const INITIAL_ROUTE_COUNT = 3;
 
 
 // ==============================
@@ -355,12 +343,7 @@ async function successGPS(position) {
 
     updateNavigation(userLat, userLng);
 
-    // 残りの施設を検索している間は
-    // 追加のルート検索を行わない
-    if (
-        !isSwitchingFacility &&
-        !isSearchingMoreFacilities
-    ) {
+    if (!isSwitchingFacility) {
         requestRouteIfNeeded(userLat, userLng);
     }
 }
@@ -425,73 +408,23 @@ async function searchNearbyToilets(userLat, userLng) {
             return;
         }
 
-        // まず直線距離で候補を絞る
-        // 最終的な順位は徒歩距離で決定する
-        validFacilities.sort((a, b) => {
+        console.log("徒歩ルート検索対象:", validFacilities.length, "件");
 
-            const distanceA = calculateDistance(
-                userLat,
-                userLng,
-                a.lat,
-                a.lng
-            );
-
-            const distanceB = calculateDistance(
-                userLat,
-                userLng,
-                b.lat,
-                b.lng
-            );
-
-            return distanceA - distanceB;
-        });
-
-        const nearbyFacilities =
-            validFacilities.slice(0, MAX_FACILITIES);
-
-        console.log("検索候補:", nearbyFacilities);
-
-        // 最初の3件と残りの施設に分ける
-        const initialFacilities =
-            nearbyFacilities.slice(0, INITIAL_ROUTE_COUNT);
-
-        const remainingFacilities =
-            nearbyFacilities.slice(INITIAL_ROUTE_COUNT);
-
-        setStatus("🚶 徒歩ルートを比較中...", "#f59e0b");
+        setStatus("🚶 全施設の徒歩ルートを比較中...", "#f59e0b");
 
         setGuidance(
-            `まず近くの${initialFacilities.length}件の徒歩ルートを比較しています...`
+            `${validFacilities.length}件の施設の徒歩ルートを比較しています...`
         );
 
-        // 最初の3件だけ徒歩ルートを取得
-        const initialResults = await getRoutesForFacilities(
+        // すべての施設の徒歩ルートを取得
+        const results = await getRoutesForFacilities(
             userLat,
             userLng,
-            initialFacilities
+            validFacilities
         );
 
-        if (initialResults.length === 0) {
+        if (results.length === 0) {
 
-            // 最初の3件でルートが取れなかった場合、
-            // 残りの施設も検索する
-            if (remainingFacilities.length > 0) {
-
-                setGuidance(
-                    "最初の候補でルートを取得できませんでした。別の施設を検索しています..."
-                );
-
-                const fallbackResults = await getRoutesForFacilities(
-                    userLat,
-                    userLng,
-                    remainingFacilities
-                );
-
-                initialResults.push(...fallbackResults);
-            }
-        }
-
-        if (initialResults.length === 0) {
             setStatus("⚠️ 徒歩ルートを取得できません", "#f59e0b");
 
             setGuidance(
@@ -502,19 +435,20 @@ async function searchNearbyToilets(userLat, userLng) {
             return;
         }
 
-        // 徒歩距離が短い順に並べる
-        initialResults.sort(
+        // 徒歩ルートの距離が短い順に並べる
+        results.sort(
             (a, b) => a.route.distance - b.route.distance
         );
 
-        routeResults = initialResults;
+        routeResults = results;
 
-        // 最初の施設を案内
+        // 最も徒歩距離が短い施設を案内
         currentRouteIndex = 0;
         nearestFacility = routeResults[0].facility;
 
+        console.log("徒歩ルート取得成功:", results.length, "件");
+        console.log("徒歩距離順の施設一覧:", routeResults);
         console.log("最初に案内する施設:", nearestFacility);
-        console.log("最初のルート一覧:", routeResults);
 
         updateFacilityButtons();
         loadAverageRating();
@@ -532,17 +466,8 @@ async function searchNearbyToilets(userLat, userLng) {
         );
 
         setGuidance(
-            `徒歩距離を比較して、最も近い施設を案内しています。`
+            `徒歩距離が最も短い施設を案内しています。全${routeResults.length}件から選べます。`
         );
-
-        // 残りの施設はバックグラウンドで検索
-        if (remainingFacilities.length > 0) {
-            searchRemainingFacilities(
-                userLat,
-                userLng,
-                remainingFacilities
-            );
-        }
 
     } catch (error) {
 
@@ -563,126 +488,7 @@ async function searchNearbyToilets(userLat, userLng) {
 
 
 // ==============================
-// 8. 残りの施設をバックグラウンド検索
-// ==============================
-
-async function searchRemainingFacilities(
-    userLat,
-    userLng,
-    facilities
-) {
-
-    isSearchingMoreFacilities = true;
-
-    console.log("残りの施設の徒歩ルート検索を開始します");
-
-    let foundCloserFacility = false;
-
-    try {
-
-        for (let i = 0; i < facilities.length; i++) {
-
-            const facility = {
-                ...facilities[i],
-                lat: Number(facilities[i].lat),
-                lng: Number(facilities[i].lng)
-            };
-
-            try {
-
-                console.log(
-                    `追加ルート取得中: ${i + 1}/${facilities.length}`,
-                    facility.name
-                );
-
-                const route = await fetchWalkingRouteData(
-                    userLat,
-                    userLng,
-                    facility
-                );
-
-                // 現在案内している施設を記録
-                const selectedFacilityId =
-                    getFacilityId(nearestFacility);
-
-                const selectedResult = routeResults.find(
-                    result =>
-                        getFacilityId(result.facility) === selectedFacilityId
-                );
-
-                const selectedDistance = selectedResult
-                    ? selectedResult.route.distance
-                    : Infinity;
-
-                // 新しいルートを追加
-                routeResults.push({
-                    facility: facility,
-                    route: route
-                });
-
-                // 徒歩距離が短い順に並べる
-                routeResults.sort(
-                    (a, b) => a.route.distance - b.route.distance
-                );
-
-                // 現在案内している施設の番号を更新
-                currentRouteIndex = routeResults.findIndex(
-                    result =>
-                        getFacilityId(result.facility) === selectedFacilityId
-                );
-
-                // さらに近い施設が見つかった場合
-                if (route.distance < selectedDistance) {
-
-                    foundCloserFacility = true;
-
-                    console.log(
-                        "現在の施設より近い施設が見つかりました:",
-                        facility.name
-                    );
-
-                    setGuidance(
-                        `徒歩距離がさらに短い施設「${facility.name || "施設"}」が見つかりました。左下の「前の施設へ戻る」から切り替えられます。`
-                    );
-                }
-
-                updateFacilityButtons();
-
-            } catch (error) {
-
-                console.warn(
-                    "追加施設のルート取得に失敗:",
-                    facility.name,
-                    error
-                );
-            }
-
-            // 次のリクエストまで2秒待つ
-            if (i < facilities.length - 1) {
-                await new Promise(resolve => {
-                    setTimeout(resolve, ROUTE_REQUEST_INTERVAL);
-                });
-            }
-        }
-
-    } finally {
-
-        isSearchingMoreFacilities = false;
-
-        updateFacilityButtons();
-
-        console.log("追加施設の検索が終了しました");
-        console.log("最終的な徒歩距離順:", routeResults);
-
-        if (!foundCloserFacility) {
-            console.log("現在の案内施設より短いルートはありませんでした");
-        }
-    }
-}
-
-
-// ==============================
-// 9. 目的地を地図に表示
+// 8. 目的地を地図に表示
 // ==============================
 
 function showNearestFacility(
@@ -735,7 +541,7 @@ function showNearestFacility(
 
 
 // ==============================
-// 10. 次へ・前へ施設を切り替える
+// 9. 次へ・前へ施設を切り替える
 // ==============================
 
 async function goToNextFacility() {
@@ -838,7 +644,7 @@ async function changeFacility(index) {
 
 
 // ==============================
-// 11. ボタンの表示を更新
+// 10. ボタンの表示を更新
 // ==============================
 
 function updateFacilityButtons() {
@@ -880,7 +686,7 @@ function updateFacilityButtons() {
 
 
 // ==============================
-// 12. すべての候補を案内し終えたとき
+// 11. すべての候補を案内し終えたとき
 // ==============================
 
 function finishFacilityGuidance() {
@@ -896,17 +702,12 @@ function finishFacilityGuidance() {
 
 
 // ==============================
-// 13. 徒歩ルート取得の必要性を確認
+// 12. 徒歩ルート取得の必要性を確認
 // ==============================
 
 function requestRouteIfNeeded(userLat, userLng, force = false) {
 
     if (!nearestFacility || routeRequestInProgress) {
-        return;
-    }
-
-    // 追加施設の検索中は新しいルートを取得しない
-    if (isSearchingMoreFacilities) {
         return;
     }
 
@@ -938,7 +739,7 @@ function requestRouteIfNeeded(userLat, userLng, force = false) {
 
 
 // ==============================
-// 14. 徒歩ルートを取得
+// 13. 徒歩ルートを取得
 // ==============================
 
 async function fetchWalkingRouteData(
@@ -1018,7 +819,8 @@ async function fetchWalkingRouteData(
 
 
 // ==============================
-// 15. 複数施設の徒歩ルートを順番に取得
+// 14. 複数施設の徒歩ルートを取得
+// 2件ずつ同時に取得する
 // ==============================
 
 async function getRoutesForFacilities(
@@ -1029,55 +831,85 @@ async function getRoutesForFacilities(
 
     const results = [];
 
-    for (let i = 0; i < facilities.length; i++) {
+    // 同時に取得するルート数
+    const CONCURRENT_REQUESTS = 2;
 
-        const facility = {
-            ...facilities[i],
-            lat: Number(facilities[i].lat),
-            lng: Number(facilities[i].lng)
-        };
+    // 2件ずつ取得する
+    for (
+        let i = 0;
+        i < facilities.length;
+        i += CONCURRENT_REQUESTS
+    ) {
 
-        try {
+        const batch = facilities.slice(
+            i,
+            i + CONCURRENT_REQUESTS
+        );
 
-            console.log(
-                `徒歩ルート取得中: ${i + 1}/${facilities.length}`,
-                facility.name
-            );
+        console.log(
+            `徒歩ルート取得中: ${i + 1}～${i + batch.length}/${facilities.length}件`
+        );
 
-            const route = await fetchWalkingRouteData(
-                userLat,
-                userLng,
-                facility
-            );
+        // 同じグループの施設を同時に検索
+        const batchResults = await Promise.all(
+            batch.map(async (item) => {
 
-            results.push({
-                facility: facility,
-                route: route
-            });
+                const facility = {
+                    ...item,
+                    lat: Number(item.lat),
+                    lng: Number(item.lng)
+                };
 
-        } catch (error) {
+                try {
 
-            console.warn(
-                "この施設の徒歩ルートを取得できませんでした:",
-                facility.name,
-                error
-            );
-        }
+                    const route = await fetchWalkingRouteData(
+                        userLat,
+                        userLng,
+                        facility
+                    );
 
-        if (i < facilities.length - 1) {
+                    console.log(
+                        "徒歩ルート取得成功:",
+                        facility.name,
+                        Math.round(route.distance),
+                        "m"
+                    );
 
-            await new Promise(resolve => {
-                setTimeout(resolve, ROUTE_REQUEST_INTERVAL);
-            });
-        }
+                    return {
+                        facility: facility,
+                        route: route
+                    };
+
+                } catch (error) {
+
+                    console.warn(
+                        "この施設の徒歩ルートを取得できませんでした:",
+                        facility.name,
+                        error
+                    );
+
+                    return null;
+                }
+            })
+        );
+
+        // 取得に成功した施設だけ追加
+        results.push(
+            ...batchResults.filter(result => result !== null)
+        );
     }
+
+    // 徒歩距離が短い順に並べる
+    results.sort(
+        (a, b) => a.route.distance - b.route.distance
+    );
 
     return results;
 }
 
 
 // ==============================
-// 16. 取得した徒歩ルートを地図と画面に反映
+// 15. 取得した徒歩ルートを地図と画面に反映
 // ==============================
 
 function displayWalkingRoute(data) {
@@ -1139,7 +971,7 @@ function displayWalkingRoute(data) {
 
 
 // ==============================
-// 17. 現在案内中の施設のルートを更新
+// 16. 現在案内中の施設のルートを更新
 // ==============================
 
 async function getWalkingRoute(userLat, userLng) {
@@ -1185,7 +1017,7 @@ async function getWalkingRoute(userLat, userLng) {
 
 
 // ==============================
-// 18. ナビゲーション表示を更新
+// 17. ナビゲーション表示を更新
 // ==============================
 
 function updateNavigation(userLat, userLng) {
@@ -1249,7 +1081,7 @@ function updateNavigation(userLat, userLng) {
 
 
 // ==============================
-// 19. 2地点間の距離（メートル）
+// 18. 2地点間の距離（メートル）
 // ==============================
 
 function calculateDistance(lat1, lng1, lat2, lng2) {
@@ -1275,7 +1107,7 @@ function calculateDistance(lat1, lng1, lat2, lng2) {
 
 
 // ==============================
-// 20. 目的地の方角を計算
+// 19. 目的地の方角を計算
 // ==============================
 
 function calculateBearing(lat1, lng1, lat2, lng2) {
@@ -1299,7 +1131,7 @@ function calculateBearing(lat1, lng1, lat2, lng2) {
 
 
 // ==============================
-// 21. 方向矢印を変更
+// 20. 方向矢印を変更
 // ==============================
 
 function setArrowByBearing(bearing) {
@@ -1327,7 +1159,7 @@ function setArrowByBearing(bearing) {
 
 
 // ==============================
-// 22. GPSエラー処理
+// 21. GPSエラー処理
 // ==============================
 
 function errorGPS(error) {
@@ -1353,7 +1185,7 @@ function errorGPS(error) {
 
 
 // ==============================
-// 23. 星評価機能
+// 22. 星評価機能
 // ==============================
 
 stars.forEach((star) => {
@@ -1403,7 +1235,7 @@ stars.forEach((star) => {
 
 
 // ==============================
-// 24. 施設ごとのIDを作成
+// 23. 施設ごとのIDを作成
 // ==============================
 
 function getFacilityId(facility) {
@@ -1419,7 +1251,7 @@ function getFacilityId(facility) {
 
 
 // ==============================
-// 25. 施設名をHTMLとして扱わないための処理
+// 24. 施設名をHTMLとして扱わないための処理
 // ==============================
 
 function escapeHTML(value) {

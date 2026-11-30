@@ -1,3 +1,4 @@
+
 // ==============================
 // Firebaseを読み込む
 // ==============================
@@ -118,6 +119,9 @@ let routeResults = [];
 let currentRouteIndex = -1;
 
 let isSwitchingFacility = false;
+
+// 全施設の徒歩ルートを取得中かどうか
+let isBulkRouteSearching = false;
 
 let nextFacilityButton = null;
 let previousFacilityButton = null;
@@ -343,7 +347,7 @@ async function successGPS(position) {
 
     updateNavigation(userLat, userLng);
 
-    if (!isSwitchingFacility) {
+    if (!isSwitchingFacility && !isBulkRouteSearching) {
         requestRouteIfNeeded(userLat, userLng);
     }
 }
@@ -410,28 +414,78 @@ async function searchNearbyToilets(userLat, userLng) {
 
         console.log("徒歩ルート検索対象:", validFacilities.length, "件");
 
-        setStatus("🚶 全施設の徒歩ルートを比較中...", "#f59e0b");
+        // 直線距離が近い順に並べる
+        validFacilities.sort((a, b) => {
 
-        setGuidance(
-            `${validFacilities.length}件の施設の徒歩ルートを比較しています...`
+            const distanceA = calculateDistance(
+                userLat,
+                userLng,
+                a.lat,
+                a.lng
+            );
+
+            const distanceB = calculateDistance(
+                userLat,
+                userLng,
+                b.lat,
+                b.lng
+            );
+
+            return distanceA - distanceB;
+        });
+
+        // 徒歩ルートの取得を待たずに最寄り施設を表示
+        nearestFacility = validFacilities[0];
+
+        currentRouteIndex = -1;
+        routeResults = [];
+
+        isBulkRouteSearching = true;
+
+        updateFacilityButtons();
+
+        console.log("先に表示する施設:", nearestFacility);
+
+        // 施設だけ先に地図に表示する
+        showNearestFacility(
+            userLat,
+            userLng,
+            nearestFacility,
+            null,
+            false
         );
 
-        // すべての施設の徒歩ルートを取得
+        loadAverageRating();
+
+        setStatus(
+            `🟢 ${nearestFacility.name || "施設"}を案内中`,
+            "#2563eb"
+        );
+
+        setGuidance(
+            "最寄りの施設を表示しました。徒歩ルートを確認しています..."
+        );
+
+        // 裏側で全施設の徒歩ルートを取得
         const results = await getRoutesForFacilities(
             userLat,
             userLng,
             validFacilities
         );
 
+        isBulkRouteSearching = false;
+
         if (results.length === 0) {
 
-            setStatus("⚠️ 徒歩ルートを取得できません", "#f59e0b");
-
-            setGuidance(
-                "徒歩ルートを取得できませんでした。少し時間をおいて再度お試しください。"
+            setStatus(
+                "⚠️ 徒歩ルートを取得できません",
+                "#f59e0b"
             );
 
-            hasSearched = false;
+            setGuidance(
+                "最寄りの施設を表示しています。徒歩ルートは取得できませんでした。"
+            );
+
             return;
         }
 
@@ -442,20 +496,25 @@ async function searchNearbyToilets(userLat, userLng) {
 
         routeResults = results;
 
-        // 最も徒歩距離が短い施設を案内
+        // 徒歩距離が最も短い施設に切り替える
         currentRouteIndex = 0;
         nearestFacility = routeResults[0].facility;
 
         console.log("徒歩ルート取得成功:", results.length, "件");
         console.log("徒歩距離順の施設一覧:", routeResults);
-        console.log("最初に案内する施設:", nearestFacility);
+        console.log("徒歩距離が最も短い施設:", nearestFacility);
 
         updateFacilityButtons();
         loadAverageRating();
 
+        const currentPosition = latestPosition || {
+            lat: userLat,
+            lng: userLng
+        };
+
         showNearestFacility(
-            userLat,
-            userLng,
+            currentPosition.lat,
+            currentPosition.lng,
             nearestFacility,
             routeResults[0].route
         );
@@ -470,6 +529,8 @@ async function searchNearbyToilets(userLat, userLng) {
         );
 
     } catch (error) {
+
+        isBulkRouteSearching = false;
 
         console.error("周辺施設検索エラー:", error);
 
@@ -495,7 +556,8 @@ function showNearestFacility(
     userLat,
     userLng,
     facility,
-    routeData = null
+    routeData = null,
+    fetchRouteIfMissing = true
 ) {
 
     if (toiletMarker) {
@@ -534,7 +596,7 @@ function showNearestFacility(
 
     if (routeData) {
         displayWalkingRoute(routeData);
-    } else {
+    } else if (fetchRouteIfMissing) {
         requestRouteIfNeeded(userLat, userLng, true);
     }
 }

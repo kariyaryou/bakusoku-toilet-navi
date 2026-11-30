@@ -634,6 +634,7 @@ function requestRouteIfNeeded(userLat, userLng, force = false) {
 
 // 指定した施設までの徒歩ルートを取得する共通関数
 // 地図や画面表示は変更せず、ルート情報だけを返す
+
 async function fetchWalkingRouteData(userLat, userLng, facility) {
     const params = new URLSearchParams({
         startLat: String(userLat),
@@ -644,14 +645,31 @@ async function fetchWalkingRouteData(userLat, userLng, facility) {
 
     const response = await fetch(`/api/route?${params.toString()}`);
 
-    if (!response.ok) {
-        throw new Error(`ルートAPIエラー: ${response.status}`);
+    // APIから返された内容を文字列で取得
+    const responseText = await response.text();
+
+    let data;
+
+    // JSONに変換
+    try {
+        data = JSON.parse(responseText);
+    } catch (error) {
+        console.error("APIから返された内容:", responseText);
+        throw new Error(
+            `APIがJSON以外を返しました。ステータス: ${response.status}`
+        );
     }
 
-    const data = await response.json();
+    // API側のエラー内容を表示
+    if (!response.ok || !data.success) {
+        console.error("徒歩ルートAPIの詳細:", data);
+
+        throw new Error(
+            data.detail || data.error || `ルートAPIエラー: ${response.status}`
+        );
+    }
 
     if (
-        !data.success ||
         !Number.isFinite(Number(data.distance)) ||
         !Number.isFinite(Number(data.duration)) ||
         !Array.isArray(data.coordinates) ||
@@ -682,6 +700,7 @@ async function fetchWalkingRouteData(userLat, userLng, facility) {
         coordinates
     };
 }
+
 
 // 複数施設の徒歩ルートを取得（同時に3件ずつ処理）
 async function getRoutesForFacilities(userLat, userLng, facilities) {

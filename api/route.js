@@ -107,16 +107,19 @@ export default async function handler(req, res) {
       instructions
     });
   } catch (error) {
-    console.error("徒歩ルート取得エラー:", error.message);
+    console.error("徒歩ルート取得エラー:", error);
+    console.error("エラー名:", error.name);
+    console.error("エラー内容:", error.message);
+    console.error("原因:", error.cause);
 
     return res.status(502).json({
       success: false,
       error: error.name === "AbortError"
         ? "徒歩ルートの取得がタイムアウトしました"
-        : "徒歩ルートAPIとの通信に失敗しました"
+        : "徒歩ルートAPIとの通信に失敗しました",
+      detail: error.message
     });
   } finally {
     clearTimeout(timeout);
   }
-}
 

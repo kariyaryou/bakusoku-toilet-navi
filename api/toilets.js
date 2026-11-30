@@ -1,6 +1,6 @@
 import { tajimiParks } from "../data/tajimi_parks.js";
 
-const SEARCH_RADIUS = 3000;
+const SEARCH_RADIUS = 1500;
 const TIMEOUT_MS = 30000;
 
 // 2点間の距離を計算（メートル）

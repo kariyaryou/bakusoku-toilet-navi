@@ -62,7 +62,22 @@ export default async function handler(req, res) {
       }
     );
 
-    const data = await response.json();
+    const responseText = await response.text();
+
+let data;
+
+try {
+  data = JSON.parse(responseText);
+} catch (error) {
+  console.error("ORSから返された内容:", responseText);
+
+  return res.status(502).json({
+    success: false,
+    error: "ORSからJSON以外の応答が返されました",
+    detail: responseText.substring(0, 500),
+    orsStatus: response.status
+  });
+}
 
     if (!response.ok) {
       console.error("徒歩ルートAPIエラー:", response.status, data);
